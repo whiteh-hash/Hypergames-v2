@@ -427,7 +427,7 @@ async def list_capabilities() -> dict:
     return {
         "generation_mode": "llm_authored_godot_project",
         "catalog_is_restrictive": False,
-        "engine_target": "Godot 4.7",
+        "engine_target": "Godot 4.4+",
         "component_discovery": "inspect_project_then_create_missing_components",
         "supported_resource_families": [
             "GDScript", "scenes", "2D", "3D", "shaders", "materials", "SVG",

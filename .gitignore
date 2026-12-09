@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Artefacto compilado por esbuild (npm run build), nunca versionado
+server.js
+
+# Datos de ejecución del control plane (jobs, proyectos generados, artefactos, secretos enmascarados)
+.hypergames_data/
