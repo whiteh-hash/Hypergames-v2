@@ -43,6 +43,11 @@ export interface AuditQualityMetrics {
   hasShaderLibrary?: boolean;
   hasOrganicBiome?: boolean;
   animationClipCount?: number;
+  hasAudioSystem?: boolean;
+  hasNpcBehavior?: boolean;
+  hasSaveSystem?: boolean;
+  inputActionCount?: number;
+  declaredActionCount?: number;
 }
 
 export interface FrameCaptureAnalysis {
