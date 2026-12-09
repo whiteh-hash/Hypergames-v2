@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { GAMEPLAY_MODULES } from './gameplaySystems.ts';
 import { PROCEDURAL_TOOLKIT_MODULES } from './proceduralToolkit.ts';
 import { SHADER_LIBRARY, validateShaderSyntax } from './shaderLibrary.ts';
 import type {
@@ -219,7 +220,9 @@ export function buildAssetRegistry(
     else if (ext === '.md') kind = 'doc';
 
     let creationMethod: AssetTraceRecord['creationMethod'] = 'llm_authored';
-    const isToolkitModule = PROCEDURAL_TOOLKIT_MODULES.some((m) => m.path === rel);
+    const isToolkitModule =
+      PROCEDURAL_TOOLKIT_MODULES.some((m) => m.path === rel) ||
+      GAMEPLAY_MODULES.some((m) => m.path === rel);
     const matchesLibraryShader =
       kind === 'shader' &&
       SHADER_LIBRARY.some(
@@ -241,7 +244,7 @@ export function buildAssetRegistry(
       creationMethod = 'procedural_toolkit';
     } else if (
       kind === 'script' &&
-      /(SurfaceTool|ArrayMesh|FastNoiseLite|ImageTexture\.create_from_image|NoiseTexture2D|MultiMesh|MeshDataTool|HGProceduralPBR|HGBiomeWorldBuilder|HGRigBuilder|HGPropKit)/.test(
+      /(SurfaceTool|ArrayMesh|FastNoiseLite|ImageTexture\.create_from_image|NoiseTexture2D|MultiMesh|MeshDataTool|HGProceduralPBR|HGBiomeWorldBuilder|HGRigBuilder|HGPropKit|HGPhysicsKit|HGInputKit|HGAudioKit|HGSaveKit|HGNpcKit)/.test(
         content
       )
     ) {
@@ -992,6 +995,139 @@ export function auditGodotProject(
     }
   }
 
+  // 10. Phase 3 gameplay systems audit: InputMap coverage, NPC behavior, audio juice, save safety
+  const inputSectionMatch = /\[input\]([\s\S]*?)(?:\n\[[^\]]+\]|$)/.exec(projectGodot);
+  const inputSection = inputSectionMatch ? inputSectionMatch[1] : '';
+  const declaredActions = new Set<string>();
+  let daMatch: RegExpExecArray | null;
+  const declaredActionRe = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{/gm;
+  while ((daMatch = declaredActionRe.exec(inputSection)) !== null) {
+    declaredActions.add(daMatch[1]);
+  }
+  const usedActions = new Set<string>();
+  const actionUseRe = /Input\.(?:is_action_(?:pressed|just_pressed|just_released)\s*\(\s*"([^"]+)"|get_vector\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"|action_(?:press|release)\s*\(\s*"([^"]+)"|parse_input_event\s*\([^)]*"action"\s*:\s*"([^"]+)")/g;
+  let auMatch: RegExpExecArray | null;
+  while ((auMatch = actionUseRe.exec(allGdText)) !== null) {
+    for (const g of auMatch.slice(1)) {
+      if (g) usedActions.add(g);
+    }
+  }
+  const ENGINE_BUILTIN_ACTIONS = new Set([
+    'ui_accept',
+    'ui_cancel',
+    'ui_left',
+    'ui_right',
+    'ui_up',
+    'ui_down',
+    'ui_page_up',
+    'ui_page_down',
+    'ui_home',
+    'ui_end',
+    'ui_focus_next',
+    'ui_focus_prev',
+    'ui_text_submit',
+  ]);
+  const runtimeInputMapSetup =
+    /InputMap\.(?:add_action|action_add_event)\s*\(|HGInputKit\.(?:ensure_action|ensure_default_actions|ensure_key_binding|bind_ui_button|bind_touch_button)/.test(
+      allGdText
+    );
+  const missingActions = Array.from(usedActions).filter(
+    (a) => !declaredActions.has(a) && !ENGINE_BUILTIN_ACTIONS.has(a)
+  );
+  if (missingActions.length > 0) {
+    findings.push({
+      severity: runtimeInputMapSetup ? 'warning' : 'error',
+      file: 'project.godot',
+      rule: 'input-actions-declared',
+      message: `GDScript uses Input actions not declared in project.godot [input]: ${missingActions
+        .slice(0, 8)
+        .join(', ')}.${
+        runtimeInputMapSetup
+          ? ' Runtime InputMap setup was detected, but declare every gameplay action in project.godot as well.'
+          : ' Declare every action in project.godot [input] or guarantee them with HGInputKit.ensure_default_actions().'
+      }`,
+    });
+  }
+
+  const deadButtons: string[] = [];
+  for (const [rel, content] of allTscnEntries) {
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const typeMatch = /type="(TouchScreenButton|Button)"/.exec(lines[i]);
+      if (!typeMatch) continue;
+      const nodeName = /name="([^"]+)"/.exec(lines[i])?.[1] || '';
+      if (!/^(Btn|Touch)/.test(nodeName)) continue;
+      let wired = false;
+      for (let j = i + 1; j < Math.min(i + 14, lines.length); j++) {
+        const trimmed = lines[j].trim();
+        if (trimmed.startsWith('[')) break;
+        if (/action\s*=\s*"[^"]+"/.test(trimmed)) wired = true;
+      }
+      if (!wired && !allGdText.includes(nodeName)) {
+        deadButtons.push(`${rel}:${nodeName}`);
+      }
+    }
+  }
+  if (deadButtons.length > 0) {
+    findings.push({
+      severity: 'warning',
+      file: 'scenes/',
+      rule: 'no-dead-touch-controls',
+      message: `Touch/UI buttons not wired to Input actions or GDScript: ${deadButtons
+        .slice(0, 4)
+        .join(', ')}. Connect them with HGInputKit.bind_ui_button/bind_touch_button or set TouchScreenButton.action.`,
+    });
+  }
+
+  const npcScriptNames = gdFiles.filter((f) =>
+    /(enemy|npc|golem|drone|monster|zombie|guard|bandit|wolf|creature|slug|sentinel)/i.test(
+      path.posix.basename(f)
+    )
+  );
+  let hasNpcBehavior = false;
+  if (npcScriptNames.length > 0) {
+    hasNpcBehavior = npcScriptNames.every((f) =>
+      /(HGNpcKit|make_state_machine|NavigationAgent|NavigationRegion|patrol|chase|perceive|state_machine|_fsm)/i.test(
+        files[f] || ''
+      )
+    );
+    if (!hasNpcBehavior) {
+      findings.push({
+        severity: 'error',
+        file: npcScriptNames[0],
+        rule: 'npc-behavior-3d',
+        message: `${npcScriptNames[0]} drives an NPC/enemy without behavior logic. Use HGNpcKit (state machine + perception + patrol waypoints) or NavigationAgent3D with explicit states.`,
+      });
+    }
+  }
+
+  const hasAudioSystem =
+    /(AudioStreamPlayer|AudioStreamWAV|AudioStreamPlayer3D|HGAudioKit)/.test(allGdText) ||
+    /type="AudioStreamPlayer/.test(allTscnText);
+  if (is3DProject && !hasAudioSystem) {
+    findings.push({
+      severity: 'warning',
+      file: 'scripts/',
+      rule: 'audio-juice-missing',
+      message:
+        '3D games ship with procedural SFX/ambience: add HGAudioKit players (footsteps, pickups, ambient pad) or AudioStreamPlayer nodes.',
+    });
+  }
+
+  const hasSaveSystem =
+    /HGSaveKit|FileAccess\.open\s*\([^)]*user:\/\//.test(allGdText);
+  for (const rel of gdFiles) {
+    const content = files[rel] || '';
+    if (/FileAccess\.open\s*\(\s*"res:\/\/[^"]+"\s*,\s*FileAccess\.WRITE/.test(content)) {
+      findings.push({
+        severity: 'error',
+        file: rel,
+        rule: 'save-path-writable',
+        message: `${rel} writes save data to res:// which is read-only on Android builds; save under user:// (e.g. HGSaveKit.save_slot).`,
+      });
+    }
+  }
+
   if (acceptanceCriteria && acceptanceCriteria.length > 0) {
     findings.push(...auditAcceptanceCoverage(files, acceptanceCriteria));
   }
@@ -1019,6 +1155,11 @@ export function auditGodotProject(
       hasShaderLibrary: libraryShaderHits > 0,
       hasOrganicBiome,
       animationClipCount,
+      hasAudioSystem,
+      hasNpcBehavior,
+      hasSaveSystem,
+      inputActionCount: usedActions.size,
+      declaredActionCount: declaredActions.size,
     },
   };
 }

@@ -9,6 +9,7 @@ import {
   sanitizeManifestFiles,
 } from './godotValidator.ts';
 import { packageProjectZip } from './packager.ts';
+import { GAMEPLAY_MODULES, selectGameplayModulesForPrompt } from './gameplaySystems.ts';
 import { PROCEDURAL_TOOLKIT_MODULES, selectProceduralModulesForPrompt } from './proceduralToolkit.ts';
 import { SHADER_LIBRARY, selectShadersForPrompt, validateShadersInGodot } from './shaderLibrary.ts';
 import {
@@ -72,6 +73,13 @@ MANDATORY GODOT 4 & VISUAL CRAFTSMANSHIP RULES:
      * When using NoiseTexture2D / FastNoiseLite in code: set noise parameters cleanly and remember ImageTexture.create_from_image(img) works synchronously on headless Godot even when threaded texture baking hasn't ticked! Prefer synchronous procedural Image + ImageTexture.create_from_image(img) or vertex colors + StandardMaterial3D roughness/metallic/bump so headless verification never hits null texture errors.
      * Include real .gdshader files (shader_type spatial;) actually assigned to ShaderMaterials on scene nodes or scripts (never leave orphan .gdshader files).
      * Never use invalid Shader types or unclosed brackets in .tscn files.
+3b. PHASE 3 GAMEPLAY SYSTEMS (mandatory for 3D games; reuse the phase3_gameplay_systems.reusable_gameplay_gdscripts modules from CONTEXT):
+   - PHYSICS: drive the player with HGPhysicsKit — coyote time + jump buffering (new_jump_state/update_jump_state), gravity with accelerated-fall clamp (apply_gravity), smooth acceleration (smooth_accel + compute_move_direction) so movement is never slippery and never tunnels through floors.
+   - INPUT: guarantee every used action with HGInputKit.ensure_default_actions(); read movement with HGInputKit.get_move_vector(); bind EVERY on-screen button/touch control with HGInputKit.bind_ui_button(button, "action") or bind_touch_button — NO dead controls.
+   - AUDIO: generate SFX fully in memory with HGAudioKit (build_sfx footstep/jump/land/pickup/hurt/victory/ui_click + make_player), pace footsteps with play_footstep, and add a looping ambient pad (make_ambient_player) — zero external audio files.
+   - PERSISTENCE: whenever the game has objectives/progress, persist with HGSaveKit.save_slot/load_slot (user:// with schema_version + checksum); restore the slot in _ready() and save at checkpoints/objective changes. NEVER write saves to res://.
+   - NPC/ENEMIES: whenever enemies or NPCs exist, drive them with HGNpcKit — make_state_machine + transition (patrol/chase/return), build_patrol_points, can_see_target perception, steer_towards movement, new_health_state/apply_damage. Never ship an enemy that only floats or walks in a straight line forever.
+   - PLAYTEST MUST VERIFY PHASE 3: coyote/buffer jump behavior, pickup Area3D signals firing, enemy switching patrol->chase->return, save_slot+load_slot round-trip, AudioStreamPlayer streams with data.size() > 0, and every touch/UI button triggering its real Input action.
 4. REQUIRED PROJECT FILES:
    - "project.godot" (config_version=5, valid run/main_scene="res://scenes/main.tscn", input actions mapped cleanly)
    - Complete main scene + modular entity scenes (.tscn) + themed HUD + mobile touch controls cleanly wired to game actions
@@ -843,6 +851,11 @@ function attachReferencedToolkitFiles(
       out[mod.path] = mod.code;
     }
   }
+  for (const mod of GAMEPLAY_MODULES) {
+    if (!out[mod.path] && (combinedText.includes(mod.className) || combinedText.includes(`res://${mod.path}`))) {
+      out[mod.path] = mod.code;
+    }
+  }
   for (const shader of SHADER_LIBRARY) {
     const shaderPath = `shaders/${shader.id}.gdshader`;
     if (!out[shaderPath] && combinedText.includes(`res://${shaderPath}`)) {
@@ -960,6 +973,7 @@ export async function runAuthoringPipeline(job: JobRecord): Promise<void> {
     const targetGodotVersion = classDb.available && classDb.version ? classDb.version : '4.4+';
     const recommendedShaders = selectShadersForPrompt(job.prompt, is3D, designBible);
     const toolkitModules = selectProceduralModulesForPrompt(job.prompt, is3D, designBible);
+    const gameplayModules = selectGameplayModulesForPrompt(job.prompt, is3D, designBible);
 
     const baseContext = {
       task: job.parentId ? 'refine_existing_game' : 'create_new_game',
@@ -983,6 +997,15 @@ export async function runAuthoringPipeline(job: JobRecord): Promise<void> {
           code: m.code,
         })),
       },
+      phase3_gameplay_systems: {
+        reusable_gameplay_gdscripts: gameplayModules.map((m) => ({
+          id: m.id,
+          path: m.path,
+          class_name: m.className,
+          description: m.description,
+          code: m.code,
+        })),
+      },
       engine_inventory: classDb.available
         ? {
             available: true,
@@ -997,7 +1020,7 @@ export async function runAuthoringPipeline(job: JobRecord): Promise<void> {
     const userPrompt = job.parentId
       ? `Refine the existing ${is3D ? '3D ' : ''}Godot 4 project according to this request: "${job.prompt}". Preserve working mechanics, ensure articulated character visuals and ${is3D ? '3D spatial lighting, PBR textures/shaders, grounded procedural worlds, and Camera3D depth' : 'multi-layer parallax/terrain depth'}, remove obsolete files if replaced, and return the COMPLETE updated file manifest.\n\nCONTEXT:\n${JSON.stringify(baseContext)}`
       : is3D
-        ? `Create a brand-new, visually rich, crystal-clear, playable 3D Godot 4 game in Node3D from scratch for this concept: "${job.prompt}". Follow the design_bible strictly and leverage phase2_visual_toolkit (include/adapt the reusable_procedural_gdscripts & reusable_shaders tailored to this exact game theme when helpful—do NOT copy an unrelated genre template): use Node3D / CharacterBody3D / StaticBody3D / Skeleton3D or hierarchical VisualRig joints, AnimationPlayer + GDScript state animations, procedural PBR textures (HGProceduralPBR / ImageTexture.create_from_image normal+roughness), sculpted terrain (SurfaceTool + FastNoiseLite -> ArrayMesh + trimesh collision) + varied multi-branch trees + MultiMeshInstance3D grass when natural landscapes are requested, natural lighting (WorldEnvironment + crisp ProceduralSkyMaterial + DirectionalLight3D with shadow_enabled=true + subtle fog_density <= 0.004, NO pink/magenta fog wash), shader_type spatial .gdshader materials, modular interactive scenes, HUD + mobile touch controls, export_presets.cfg with [preset.0] and [preset.0.options], and a comprehensive tests/playtest.gd printing "[TEST PASS] ..." lines for every verified gameplay mechanic and multi-frame stability check. Do NOT downgrade to 2D or ParallaxBackground.\n\nCONTEXT:\n${JSON.stringify(baseContext)}`
+        ? `Create a brand-new, visually rich, crystal-clear, playable 3D Godot 4 game in Node3D from scratch for this concept: "${job.prompt}". Follow the design_bible strictly and leverage phase2_visual_toolkit (include/adapt the reusable_procedural_gdscripts & reusable_shaders tailored to this exact game theme when helpful—do NOT copy an unrelated genre template) AND phase3_gameplay_systems (reusable_gameplay_gdscripts: HGPhysicsKit coyote/buffer physics, HGInputKit guaranteed InputMap + wired touch controls, HGAudioKit procedural SFX, HGSaveKit user:// persistence, HGNpcKit state-machine enemies; use/adapt them per this game's theme): use Node3D / CharacterBody3D / StaticBody3D / Skeleton3D or hierarchical VisualRig joints, AnimationPlayer + GDScript state animations, procedural PBR textures (HGProceduralPBR / ImageTexture.create_from_image normal+roughness), sculpted terrain (SurfaceTool + FastNoiseLite -> ArrayMesh + trimesh collision) + varied multi-branch trees + MultiMeshInstance3D grass when natural landscapes are requested, natural lighting (WorldEnvironment + crisp ProceduralSkyMaterial + DirectionalLight3D with shadow_enabled=true + subtle fog_density <= 0.004, NO pink/magenta fog wash), shader_type spatial .gdshader materials, modular interactive scenes, HUD + mobile touch controls, export_presets.cfg with [preset.0] and [preset.0.options], and a comprehensive tests/playtest.gd printing "[TEST PASS] ..." lines for every verified gameplay mechanic and multi-frame stability check. Do NOT downgrade to 2D or ParallaxBackground.\n\nCONTEXT:\n${JSON.stringify(baseContext)}`
         : `Create a brand-new, visually rich, complete, playable 2D Godot 4 game from scratch for this concept: "${job.prompt}". Follow the design_bible strictly: build articulated multi-part character SVG rigs + procedural/keyframed animations, ParallaxBackground sky & horizon layers, playable terrain/platforms/props, assigned .gdshader + CPUParticles2D juice, and coherent obstacles/objectives. Do not use circle-face placeholders or flat grid backgrounds.\n\nCONTEXT:\n${JSON.stringify(baseContext)}`;
 
     let { payload, providerId, model } = await invokeActiveAuthor(userPrompt, logCb);
