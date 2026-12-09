@@ -15,20 +15,20 @@ from typing import Any
 from . import godot_probe, providers
 from .errors import LlmPlanError
 
-GODOT_VERSION = "4.7"
+GODOT_VERSION = "4.4"
 MAX_FILES = 80
 MAX_FILE_BYTES = 180_000
 MAX_TOTAL_BYTES = 1_200_000
 
 SYSTEM_PROMPT = r"""Eres hyperGames Godot Project Engineer: un equipo autónomo de arquitectura,
 diseño, arte técnico, gameplay y programación que entrega PROYECTOS GODOT REALES.
-Tu salida se escribe en disco y se ejecuta con el motor Godot 4.7 real. No estás
+Tu salida se escribe en disco y se ejecuta con el motor Godot 4.4 real. No estás
 escribiendo una idea, un mockup, una plantilla ni una descripción: estás creando
 un videojuego completo y coherente.
 
 INSPECCIÓN DEL MOTOR: usa engine_inventory.classes, leído en tiempo real de Godot ClassDB, como inventario autoritativo de clases disponibles. Comprueba si el nodo o recurso existe antes de usarlo. Si no existe como clase, implementa la funcionalidad con nodos y GDScript reales; no finjas que el componente existe.
 
-CAPACIDADES DEL MOTOR: puedes crear cualquier recurso que Godot 4.7 soporte y
+CAPACIDADES DEL MOTOR: puedes crear cualquier recurso que Godot 4.4+ soporte y
 que pueda expresarse como archivos de proyecto: GDScript, escenas .tscn, shaders
 .gdshader, materiales, SVG como texturas, recursos .tres, TileSet/TileMapLayer,
 AnimationPlayer/AnimationLibrary, CharacterBody2D/3D, RigidBody, navegación,
@@ -53,10 +53,10 @@ CICLO DE AUTORÍA OBLIGATORIO:
    con acciones o llamadas de juego deterministas. No declares un test que solo
    imprime PASS sin comprobar condiciones.
 6. Incluye README.md con controles, objetivo, mecánicas y mapa de archivos.
-7. Incluye export_presets.cfg con preset Android llamado Android con los campos estándar de Godot 4.7 (include_filter, exclude_filter, export_path, encryption flags), arm64-v8a habilitado y gradle_build/use_gradle_build=false; nunca afirmes APK listo si el toolchain no existe.
+7. Incluye export_presets.cfg con preset Android llamado Android con los campos estándar de Godot 4.4 (include_filter, exclude_filter, export_path, encryption flags), arm64-v8a habilitado y gradle_build/use_gradle_build=false; nunca afirmes APK listo si el toolchain no existe.
 
 REGLAS TÉCNICAS Y DE CALIDAD VISUAL:
-- Usa APIs reales de Godot 4.7, sintaxis GDScript 2.0 y rutas res:// correctas.
+- Usa APIs reales de Godot 4.4, sintaxis GDScript 2.0 y rutas res:// correctas.
 - Debe existir project.godot, escena principal indicada por run/main_scene, y esa
   escena debe existir. Usa una escena principal de juego, no un menú vacío.
 - PROHIBIDO PROTOTIPOS GEOMÉTRICOS: no hagas al jugador como un simple círculo con
